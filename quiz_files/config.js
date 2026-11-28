@@ -7,5 +7,5 @@
    Leave them blank and everything still works, just without the library. */
 window.QUIZ_CONFIG = {
   supabaseUrl: 'tmbydmsqjkbllxjlztjs.supabase.co',
-  supabaseAnonKey: 'sb_publishable_wJtXnkxCmmo02cLsWNPvYw_RgOjF3IW'
+  supabaseAnonKey: 'sb_publishable_oEdCl1gIb6eCC-LR4M3DJw__vmWpdcX'
 };
