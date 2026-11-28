@@ -52,10 +52,11 @@
   td.nt { width:17%; }
   td.nt { color:#1d6b3f; }
   td.xt { color:#1d6b3f; }
-  body.hideA tr:not(.shown) td.xt .txt { filter:blur(7px); user-select:none; }
-  body.hideA td.xt { cursor:pointer; }
-  body.hideA tr:not(.shown) td.a .txt, body.hideA tr:not(.shown) td.nt .txt { filter:blur(7px); user-select:none; }
-  body.hideA td.a, body.hideA td.nt { cursor:pointer; }
+  /* Answers are hidden (blurred) while not editing; while editing they always show, so they can be typed */
+  body.hideA:not(.edit) tr:not(.shown) td.xt .txt { filter:blur(7px); user-select:none; }
+  body.hideA:not(.edit) td.xt { cursor:pointer; }
+  body.hideA:not(.edit) tr:not(.shown) td.a .txt, body.hideA:not(.edit) tr:not(.shown) td.nt .txt { filter:blur(7px); user-select:none; }
+  body.hideA:not(.edit) td.a, body.hideA:not(.edit) td.nt { cursor:pointer; }
   td .txt { transition:filter .2s; white-space:pre-wrap; }
   td.nt .txt, td.xt .txt { white-space:normal; }
   .intro { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--brand); border-radius:10px; padding:12px 16px; margin-bottom:14px; font-size:16px; line-height:1.5; }
@@ -660,12 +661,25 @@ function setEdit(on) {
   renderRound();
 }
 document.getElementById('toggleEdit').onclick = () => setEdit(!document.body.classList.contains('edit'));
-document.getElementById('toggleA').onclick = () => {
-  const on = document.body.classList.toggle('hideA');
-  const b = document.getElementById('toggleA');
-  b.textContent = on ? 'Show answers' : 'Hide answers';
+/* Hide answers: always on when a page opens. Clicking the button in one tab switches every open round tab
+   the same way (the choice goes through quizHideAnswers; other tabs follow through the storage event). */
+const HKEY = 'quizHideAnswers';
+// stored as {on, at}: the time makes every click a change, so the other tabs always hear about it
+function hideWanted() { try { const v = JSON.parse(localStorage.getItem(HKEY)); return !v || v.on !== false; } catch { return true; } }
+function applyHide(on) {
+  if (document.body.classList.contains('hideA') === on && document.getElementById('toggleA').dataset.ready) return;   // keep per-question reveals
+  document.getElementById('toggleA').dataset.ready = '1';
+  document.body.classList.toggle('hideA', on);
+  document.getElementById('toggleA').textContent = on ? 'Show answers' : 'Hide answers';
   document.querySelectorAll('tr.shown').forEach(tr => tr.classList.remove('shown'));
+}
+document.getElementById('toggleA').onclick = () => {
+  const on = !document.body.classList.contains('hideA');
+  try { localStorage.setItem(HKEY, JSON.stringify({ on, at: Date.now() })); } catch {}
+  applyHide(on);
 };
+window.addEventListener('storage', e => { if (e.key === HKEY) applyHide(hideWanted()); });
+applyHide(true);
 
 const dlg = document.getElementById('pasteDlg');
 document.getElementById('pasteCancel').onclick = () => dlg.close();
