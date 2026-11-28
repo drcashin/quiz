@@ -94,12 +94,14 @@
   .phead button.prim { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
   .phead button.prim:hover { background:#2559ad; border-color:#2559ad; }
   .libbody { max-height:196px; overflow:auto; padding:10px 12px; font-size:14px; color:var(--muted); line-height:1.45; }
-  .lgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(320px, 1fr)); gap:8px; }
-  .lrow { display:flex; align-items:center; gap:6px; padding:8px 10px; border:1px solid var(--line); border-radius:9px; background:#fff; }
-  .lrow.cur { border-color:var(--brand); box-shadow:inset 3px 0 0 var(--brand); }
-  .lrow .lt { flex:1; min-width:0; }
-  .lrow .lt b { display:block; color:var(--text); font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .lrow .lt small { font-size:12px; }
+  .lgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(460px, 100%), 1fr)); gap:6px; }
+  .lrow { display:flex; align-items:center; gap:6px; padding:5px 8px 5px 12px; border:1px solid var(--line); border-radius:9px; background:#fff; }
+  .lrow.cur { grid-column:1 / -1; border-color:var(--brand); box-shadow:inset 3px 0 0 var(--brand); }
+  /* title and saved time on one line; buttons pushed to the right */
+  .lrow .lt { flex:1; min-width:0; display:flex; align-items:baseline; gap:10px; }
+  .lrow .lt b { flex:0 1 auto; min-width:3em; color:var(--text); font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .lrow .lt small { flex:0 1000 auto; min-width:0; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }   /* the date gives way before the name does */
+  .lib .phead h2, .lib .phead button { white-space:nowrap; flex:none; }
   .lrow button { font:inherit; font-size:12px; padding:4px 8px; border:1px solid #c9c7bf; background:#fff; border-radius:6px; cursor:pointer; white-space:nowrap; }
   .lrow button:hover { background:#f0efea; }
   .lrow button.lopen { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
@@ -559,7 +561,8 @@ function libRender() {
   if (!libRows) { libBody.textContent = 'Loading your quizzes…'; return; }
   if (!libRows.length) { libBody.textContent = 'No quizzes in your library yet. Click Save to library to keep the quiz open now.'; return; }
   const cur = L.link();
-  libBody.innerHTML = '<div class="lgrid">' + libRows.map(r => {
+  const ordered = [...libRows].sort((a, b) => (cur && b.id === cur.id) - (cur && a.id === cur.id));   // the loaded quiz first, on its own line
+  libBody.innerHTML = '<div class="lgrid">' + ordered.map(r => {
     const isCur = cur && cur.id === r.id;
     return `<div class="lrow${isCur ? ' cur' : ''}" data-id="${escH(r.id)}">
       <div class="lt"><b title="${escH(r.title)}">${escH(r.title)}</b><small>Saved ${escH(when(r.updated_at))}</small></div>
