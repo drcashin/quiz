@@ -19,8 +19,11 @@
   // The site's top folder, worked out from where this file lives (quiz_files/library.js), so it's right on any page
   const ROOT = new URL('../', (document.currentScript && document.currentScript.src) || location.href).href;
 
-  const cfg = window.QUIZ_CONFIG || {};
-  const configured = /^https:\/\/\S+/.test(cfg.supabaseUrl || '') && !!(cfg.supabaseAnonKey || '').trim();
+  const cfg = { ...(window.QUIZ_CONFIG || {}) };
+  // Accept the project address with or without https:// (and without a trailing slash)
+  cfg.supabaseUrl = (cfg.supabaseUrl || '').trim().replace(/\/+$/, '');
+  if (cfg.supabaseUrl && !/^https?:\/\//i.test(cfg.supabaseUrl)) cfg.supabaseUrl = 'https://' + cfg.supabaseUrl;
+  const configured = /^https:\/\/\S+\.\S+/.test(cfg.supabaseUrl) && !!(cfg.supabaseAnonKey || '').trim();
 
   const get = k => { try { return localStorage.getItem(k); } catch { return null; } };
   const set = (k, v) => { try { if (v === null || v === undefined) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch {} };
