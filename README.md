@@ -30,10 +30,10 @@ Open **start.html** (or the site's address; `index.html` sends you there).
 - When you sign in, or come back to the Start page, the quiz open on this laptop is swapped for its latest version if
   it was saved from another laptop since, as long as nothing was changed here in the meantime.
 - **Forgot password?** emails a link to choose a new one. **Change password** is in the library pop-up once signed in.
-- Save quiz and Load quiz on the Quiz page still work as before, for keeping a copy as a file.
+- **Save to file** and **Load from file**, at the bottom of the Quiz library pop-up, keep a copy of a quiz as a .json file or bring one in.
 
 **The cartwall goes with the quiz.** Each quiz keeps its own carts (which sound is on which cart, names,
-colours, modes, gains and pages) in the library and in Save quiz files. The sound files themselves never go
+colours, modes, gains and pages) in the library and in quiz files. The sound files themselves never go
 online: choose your **sounds folder** (for example on OneDrive) with the button at the top of the cartwall, once
 per laptop. Carts loaded from that folder remember where their file is inside it, and load it by themselves on
 any laptop that has the same folder, and whenever you open a quiz that uses it. Files from elsewhere only play
@@ -81,3 +81,17 @@ Keep the Supabase **Site URL** and **Redirect URLs** in step 1.3 matching this a
 The library sign-in needs the pages served over `http://localhost`, not opened as files. For example, in
 PowerShell, run `powershell -ExecutionPolicy Bypass -File tools\serve.ps1` from this folder and open
 <http://localhost:8080/start.html>.
+
+## WordPress version
+
+The same pages also run on a WordPress site as a plugin (`wordpress/dk-quiz`): quizzes and their rounds are kept
+on the site (Quizzes and Rounds in the admin screens), and everyone signs in with their WordPress account.
+
+- Build the plugin zip with `powershell -ExecutionPolicy Bypass -File tools\build-wp-plugin.ps1`. It copies the
+  current pages into the plugin, swaps in the WordPress versions of `library.js` and `config.js`
+  (`wordpress/dk-quiz/app-overrides`), and writes `dist\dk-quiz.zip`.
+- Upload it in WordPress under **Plugins → Add New → Upload Plugin** (choose *Replace current with uploaded* when
+  updating), and activate it. The quiz app is then at `/quiz/`.
+- Add people under **Users → Add New** with the **Quizmaster** role: they see and change only their own quizzes.
+- Rebuild and upload the zip after changing any page, so the site gets the new version.
+

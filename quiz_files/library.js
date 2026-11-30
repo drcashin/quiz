@@ -106,6 +106,10 @@
     if (/already registered|already been registered/i.test(m)) return new Error('There’s already an account for that email address. Sign in instead, or use Forgot password.');
     if (/signups? not allowed|signup is disabled/i.test(m)) return new Error('New accounts can’t be made here. Ask the quiz owner to add you.');
     if (/password should be at least|weak password/i.test(m)) return new Error('Choose a longer password: at least 8 characters.');
+    // Supabase's built-in email service sends at most 2 emails an hour for the whole project (sign-up confirmations
+    // and password resets together). Turning off "Confirm email", or setting up your own email sender, avoids it.
+    if ((e && e.code === 'over_email_send_rate_limit') || /email rate limit/i.test(m))
+      return new Error('The library can’t send any more emails this hour (its email service only sends 2 an hour). Try again in an hour, or ask the quiz owner to add your account.');
     if (/rate limit|too many/i.test(m)) return new Error('Too many tries. Wait a few minutes and try again.');
     return e instanceof Error ? e : new Error(m);
   };

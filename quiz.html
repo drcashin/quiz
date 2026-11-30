@@ -29,7 +29,7 @@
   .sbtn:hover { background:#2559ad; border-color:#2559ad; }
   .cbtn { flex:none; white-space:nowrap; font-size:14px; padding:7px 12px; border:1px solid #c9c7bf; background:#fff; border-radius:8px; text-decoration:none; color:var(--text); }
   .cbtn:hover { background:#f0efea; }
-  body.round #loadQuiz, body.round #saveQuiz, body.round .cbtn { display:none; }
+  body.round .cbtn { display:none; }
   body:not(.round) #cwRound { display:none !important; }
   nav { display:flex; flex-wrap:nowrap; gap:4px; min-width:0; flex:0 1 auto; overflow-x:auto; scrollbar-width:thin; }
   header h1, header > button, header > a, .sw { flex:none; white-space:nowrap; }
@@ -145,9 +145,6 @@
     <button id="swGo" class="swgo" title="Click to start. Click again (or press T) after each question to restart from 0:00"><span id="swTime">0:00</span></button>
     <button id="swStop" class="swstop" title="Stop and clear the timer">■</button>
   </div>
-  <button id="loadQuiz" title="Load a quiz saved with Save quiz. Replaces the teams, rounds, scores, questions, start page notes and cartwall here now">Load quiz</button>
-  <input type="file" id="loadFile" accept=".json,application/json" style="display:none">
-  <button id="saveQuiz" title="Save the whole quiz (title, teams, rounds, scores, questions, start page notes and settings) as a file. It's saved like any download, to your Downloads folder unless the browser asks where to save">Save quiz</button>
   <a href="quiz_files/cartwall.html" target="quizCartwall" class="cbtn" id="cwMain" title="Open the cartwall in a window on the right of the screen, or bring it forward if it's already open">Cartwall</a>
   <button id="cwRound" style="display:none" title="Open the cartwall at this round's page">Cartwall ▸</button>
   <a href="quiz_files/scoreboard.html" target="quizScoring" class="sbtn" title="Open the scoreboard. Goes to its tab if it's already open">Scoreboard</a>
@@ -726,52 +723,7 @@ window.addEventListener('storage', e => { if (e.key === SWKEY) { try { swStart =
 setInterval(swDraw, 250);
 swDraw();
 
-/* ---------- Save the whole quiz to a file (same format as the scoreboard's Save quiz) ---------- */
-document.getElementById('saveQuiz').onclick = async () => {
-  let scoring = readScoring();
-  if (!scoring) {
-    const b = bonusFlags();
-    scoring = { title: 'Quiz night', live: false, rounds: rounds().map((name, i) => ({ name, bonus: !!b[i] })), teams: [], lastRanks: null, useJoker: true };
-  }
-  let notes = ''; try { notes = localStorage.getItem('quizStartNotes') || ''; } catch {}
-  let cartwall = null; try { cartwall = JSON.parse(localStorage.getItem('quizCartwall')); } catch {}
-  const data = { app: 'dk-quiz', version: 1, savedAt: new Date().toISOString(), scoring, questions: loadQ(), notes, cartwall };
-  const text = JSON.stringify(data, null, 2);
-  const fname = ((scoring.title || 'Quiz').replace(/[\\/:*?"<>|]+/g, '').trim() || 'Quiz') + '.json';
-  const btn = document.getElementById('saveQuiz');
-  const done = msg => { btn.textContent = msg; setTimeout(() => btn.textContent = 'Save quiz', 2500); };
-  /* Saved as an ordinary browser download: this works everywhere, including OneDrive folders.
-     To choose the folder each time, turn on "Ask where to save each file before downloading"
-     in the browser's Downloads settings. */
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-  a.download = fname; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  done('Saved: ' + fname);
-};
-
-document.getElementById('loadQuiz').onclick = () => { const f = document.getElementById('loadFile'); f.value = ''; f.click(); };
-document.getElementById('loadFile').addEventListener('change', async e => {
-  const file = e.target.files[0]; if (!file) return;
-  let data; try { data = JSON.parse(await file.text()); } catch { tell("That file couldn't be read. Choose a file made with Save quiz."); return; }
-  if (!data || data.app !== 'dk-quiz' || !data.scoring || !Array.isArray(data.scoring.rounds) || !Array.isArray(data.scoring.teams)) {
-    tell("That doesn't look like a quiz file. Choose a file made with Save quiz."); return;
-  }
-  const saved = data.savedAt ? new Date(data.savedAt).toLocaleString() : 'unknown date';
-  if (!(await askConfirm(`Load "${data.scoring.title || file.name}" (saved ${saved})?\n\nThis replaces the teams, rounds, scores, questions, start page notes and cartwall here now. Save this quiz first if you want to keep it.`, 'Load'))) return;
-  try {
-    localStorage.setItem(QKEY, JSON.stringify(data.questions || {}));
-    localStorage.setItem(SKEY, JSON.stringify(data.scoring));
-    localStorage.removeItem('quizRoundNames'); localStorage.removeItem('quizRoundBonus');
-    if (data.notes) localStorage.setItem('quizStartNotes', data.notes); else localStorage.removeItem('quizStartNotes');   // start page notes
-    if (data.cartwall) localStorage.setItem('quizCartwall', JSON.stringify(data.cartwall)); else localStorage.removeItem('quizCartwall');   // the quiz's carts (sounds load from the sounds folder)
-  } catch { tell("The quiz couldn't be loaded. The browser's storage may be full."); return; }
-  if (window.QuizLib) QuizLib.setLink(null);   // a quiz from a file isn't the library quiz that was open, so don't save over it
-  all = loadQ();
-  nav(); ri < 0 ? renderIndex() : renderRound();
-  const btn = document.getElementById('loadQuiz');
-  btn.textContent = 'Loaded'; setTimeout(() => btn.textContent = 'Load quiz', 2500);
-});
+/* Saving a quiz to a file and loading one are on the start page, in the Quiz library pop-up */
 
 document.getElementById('cwMain').onclick = e => { e.preventDefault(); openCartwall(null); };
 document.getElementById('cwRound').onclick = () => openCartwall(ri);

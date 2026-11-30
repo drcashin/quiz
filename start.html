@@ -102,6 +102,11 @@
   .lib .phead .x:hover { background:#f0efea; color:var(--text); }
   .libfind { display:flex; padding:10px 12px 0; }
   .libfind[hidden] { display:none; }
+  .libfiles { display:flex; align-items:center; gap:8px; padding:10px 12px; border-top:1px solid #eeede8; background:#fafaf7; font-size:13px; color:var(--muted); flex-wrap:wrap; }
+  .libfiles b { color:var(--text); font-size:14px; margin-right:4px; }
+  .libfiles button { font:inherit; font-size:13px; padding:5px 10px; border:1px solid #c9c7bf; background:#fff; border-radius:7px; cursor:pointer; white-space:nowrap; }
+  .libfiles button:hover { background:#f0efea; }
+  #fileMsg { margin-left:6px; }
   .libfind input { font:inherit; font-size:14px; padding:6px 10px; border:1px solid #c9c7bf; border-radius:7px; width:min(320px, 100%); }
   .libfind input:focus { outline:2px solid var(--accent); outline-offset:-1px; }
   #libOpenBtn { font:inherit; font-size:14px; font-weight:600; padding:8px 14px; border:1px solid #c9c7bf; background:#fff; border-radius:8px; cursor:pointer; white-space:nowrap; }
@@ -177,6 +182,13 @@
     </div>
     <div class="libfind" id="libFindRow" hidden><input type="search" id="libFind" placeholder="Find a quiz" autocomplete="off"></div>
     <div id="libBody" class="libbody"></div>
+    <div class="libfiles">
+      <b>Quiz files</b>
+      <button type="button" id="fileSave" title="Save the quiz open now (title, teams, rounds, scores, questions, notes and cartwall) as a .json file. It's saved like any download, to your Downloads folder unless the browser asks where to save">Save to file</button>
+      <button type="button" id="fileLoad" title="Load a quiz from a file made with Save to file. It replaces the quiz on this laptop now">Load from file</button>
+      <input type="file" id="fileIn" accept=".json,application/json" hidden>
+      <span id="fileMsg">A copy of a quiz as a file, for keeping or moving it somewhere else.</span>
+    </div>
   </section>
   </dialog>
   <div class="lower">
@@ -530,7 +542,7 @@ function unsavedWarning() {
   const st = window.QuizLib ? QuizLib.status() : { kind: 'off' };
   if (st.kind === 'saved') return '';
   if (st.kind === 'unsaved' || st.kind === 'conflict') return "\n\nIts latest changes haven't reached your library yet.";
-  return "\n\nThe quiz open now isn't in your library. Save it first (or use Save quiz on the Quiz page) if you want to keep it.";
+  return "\n\nThe quiz open now isn't in your library. Save it first (to your library, or with Save to file) if you want to keep it.";
 }
 document.getElementById('libNew').onclick = async () => {
   if (!(await askConfirm('Start a new, empty quiz?\n\nThis clears the title, teams, rounds, scores, questions, notes and cartwall on this laptop.' + unsavedWarning(), 'Start new quiz'))) return;
@@ -540,6 +552,51 @@ document.getElementById('libNew').onclick = async () => {
   afterReplace(); libRender(); libDlg.close();
   titleBox.focus();
 };
+
+/* ---------- Quiz files: save the quiz open now to a .json file, or load one ---------- */
+const QDATA = () => {
+  if (window.QuizLib) return QuizLib.snapshot();
+  const g = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+  return { app: 'dk-quiz', version: 1, savedAt: new Date().toISOString(), scoring: readScoring() || newScoring(), questions: g('quizQuestions') || {},
+    notes: localStorage.getItem('quizStartNotes') || '', cartwall: g('quizCartwall') };
+};
+function fileNote(t) { const m = document.getElementById('fileMsg'); m.textContent = t; }
+document.getElementById('fileSave').onclick = () => {
+  const data = QDATA(); data.savedAt = new Date().toISOString();
+  if (!data.scoring || !Array.isArray(data.scoring.rounds)) data.scoring = readScoring() || newScoring();
+  const fname = ((data.scoring.title || 'Quiz').replace(/[\\/:*?"<>|]+/g, '').trim() || 'Quiz') + '.json';
+  // An ordinary browser download: works everywhere, including OneDrive folders. To choose the folder each time,
+  // turn on "Ask where to save each file before downloading" in the browser's Downloads settings.
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  a.download = fname; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  fileNote('Saved: ' + fname);
+};
+document.getElementById('fileLoad').onclick = () => { const f = document.getElementById('fileIn'); f.value = ''; f.click(); };
+document.getElementById('fileIn').addEventListener('change', async e => {
+  const file = e.target.files[0]; if (!file) return;
+  let data; try { data = JSON.parse(await file.text()); } catch { await tellBox("That file couldn't be read. Choose a file made with Save to file (or Save quiz)."); return; }
+  if (!data || data.app !== 'dk-quiz' || !data.scoring || !Array.isArray(data.scoring.rounds) || !Array.isArray(data.scoring.teams)) {
+    await tellBox("That doesn't look like a quiz file. Choose a file made with Save to file (or Save quiz)."); return;
+  }
+  const saved = data.savedAt ? new Date(data.savedAt).toLocaleString('en-GB') : 'unknown date';
+  if (!(await askConfirm(`Load "${data.scoring.title || file.name}" (saved ${saved})?\n\nIt replaces the quiz on this laptop now, in every tab: teams, rounds, scores, questions, notes and cartwall.` + unsavedWarning()
+    + (window.QuizLib && QuizLib.configured ? '\n\nTo keep it in your library, click Save to library afterwards.' : ''), 'Load'))) return;
+  try {
+    if (window.QuizLib) QuizLib.applySnapshot(data);
+    else {
+      localStorage.setItem('quizQuestions', JSON.stringify(data.questions || {}));
+      localStorage.setItem('quizScoringState', JSON.stringify(data.scoring));
+      ['quizRoundNames', 'quizRoundBonus', 'quizRoundAudio'].forEach(k => localStorage.removeItem(k));
+      if (data.notes) localStorage.setItem('quizStartNotes', data.notes); else localStorage.removeItem('quizStartNotes');
+      if (data.cartwall) localStorage.setItem('quizCartwall', JSON.stringify(data.cartwall)); else localStorage.removeItem('quizCartwall');
+    }
+  } catch { await tellBox("The quiz couldn't be loaded. The browser's storage may be full."); return; }
+  if (window.QuizLib) QuizLib.setLink(null);   // a quiz from a file isn't the library quiz that was open, so don't save over it
+  afterReplace(); if (typeof libRender === 'function') libRender();
+  fileNote('Loaded: ' + (data.scoring.title || file.name));
+});
 
 /* ---------- Quiz library pop-up ----------
    Closed when the page opens; the Quiz library button in the header opens it. Esc, ✕ or a click outside closes it. */
@@ -754,7 +811,26 @@ if (L && L.configured) {
   const h = new URLSearchParams(location.hash.slice(1));
   if (h.get('error_description')) { libMsgText = 'That email link didn’t work (' + h.get('error_description').replace(/\+/g, ' ') + '). Links only work once and expire after a while. Sign in, or use Forgot password for a new one.'; recovering = false; libMsgBad = true; history.replaceState(null, '', location.pathname + location.search); }
 
-  libBtn('libPw').onclick = () => { changingPw = true; libMsgText = ''; libRender(); };
+  // On the WordPress site, passwords are changed on your WordPress profile page
+  libBtn('libPw').onclick = () => { if (L.profileUrl) { window.open(L.profileUrl, '_blank'); return; } changingPw = true; libMsgText = ''; libRender(); };
+  if (L.adminUrl) {   // WordPress site: a way to the admin screens for quizzes and rounds
+    const a = document.createElement('button'); a.type = 'button'; a.textContent = 'Admin'; a.title = 'Your quizzes and rounds in the WordPress admin screens';
+    a.onclick = () => window.open(L.adminUrl, '_blank'); libBtn('libPw').before(a);
+  }
+  if (L.wordpress) libBtn('libOut').title = 'Sign out of this site. The quiz open now stays on this laptop';
+
+  // ?open=<id> (from "Open in quiz app" in the admin screens): offer to open that quiz
+  const openId = new URLSearchParams(location.search).get('open');
+  if (openId) {
+    history.replaceState(null, '', location.pathname);
+    (async () => {
+      const cur = L.link();
+      if (cur && cur.id === openId) { await getLatest(); return; }
+      let row; try { row = await L.fetchQuiz(openId); } catch (e) { await tellBox(e.message || String(e)); return; }
+      if (!(await askConfirm(`Open "${row.title}"?\n\nIt replaces the quiz on this laptop now, in every tab.` + unsavedWarning(), 'Open'))) return;
+      try { await L.open(openId); afterReplace(); libRender(); } catch (e) { await tellBox(e.message || String(e)); }
+    })();
+  }
   L.onAuth((u, ev) => {
     if (ev === 'PASSWORD_RECOVERY') { recovering = true; if (!libDlg.open) libDlg.showModal(); }
     if (u && u.email) { lastEmail = u.email; try { localStorage.setItem('quizLastEmail', u.email); } catch {} }
