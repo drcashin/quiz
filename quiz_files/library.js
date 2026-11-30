@@ -13,7 +13,7 @@
 (function () {
   'use strict';
   const CDN = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
-  const SKEY = 'quizScoringState', QKEY = 'quizQuestions', NKEY = 'quizStartNotes';
+  const SKEY = 'quizScoringState', QKEY = 'quizQuestions', NKEY = 'quizStartNotes', CKEY = 'quizCartwall';
   const LINK = 'quizLibraryLink';
   const AUTOSAVE_MS = 4000;
   // The site's top folder, worked out from where this file lives (quiz_files/library.js), so it's right on any page
@@ -49,7 +49,8 @@
       app: 'dk-quiz', version: 1, savedAt: new Date().toISOString(),
       scoring: s && Array.isArray(s.rounds) ? s : { title: '', live: false, rounds: [1, 2, 3, 4, 5, 6].map(i => ({ name: 'R' + i, bonus: false })), teams: [], lastRanks: null, useJoker: true },
       questions: parse(get(QKEY)) || {},
-      notes: get(NKEY) || ''
+      notes: get(NKEY) || '',
+      cartwall: parse(get(CKEY)) || null   // the quiz's carts: which sound file is where (the audio itself stays on each laptop)
     };
   }
   const isQuiz = d => !!d && d.app === 'dk-quiz' && !!d.scoring && Array.isArray(d.scoring.rounds) && Array.isArray(d.scoring.teams);
@@ -60,6 +61,7 @@
     localStorage.setItem(SKEY, JSON.stringify(d.scoring));
     ['quizRoundNames', 'quizRoundBonus', 'quizRoundAudio'].forEach(k => localStorage.removeItem(k));
     if (d.notes) localStorage.setItem(NKEY, d.notes); else localStorage.removeItem(NKEY);
+    if (d.cartwall) localStorage.setItem(CKEY, JSON.stringify(d.cartwall)); else localStorage.removeItem(CKEY);
   }
 
   /* A fingerprint of the quiz contents, to tell whether anything changed since the last save.
@@ -70,7 +72,9 @@
     return JSON.stringify(v === undefined ? null : v);
   }
   function fingerprint(d) {
-    const s = stable([d.scoring, d.questions || {}, d.notes || '']);
+    const parts = [d.scoring, d.questions || {}, d.notes || ''];
+    if (d.cartwall) parts.push(d.cartwall);   // only when there is one, so quizzes saved before carts were kept still match
+    const s = stable(parts);
     let h = 0x811c9dc5;
     for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
     return (h >>> 0).toString(36) + '.' + s.length.toString(36);
@@ -92,10 +96,43 @@
 
   /* ---------- Signing in ---------- */
   async function user() { const c = await client(); const { data } = await c.auth.getSession(); return (data.session && data.session.user) || null; }
-  async function signIn(email) {
+  /* Email and password. New accounts are made with signUp; if the Supabase project asks people to confirm
+     their email (Authentication → Sign In / Providers → Email → "Confirm email"), signUp sends that email and
+     returns no session until it's clicked. */
+  const friendly = e => {
+    const m = (e && e.message) || String(e);
+    if (/invalid login credentials/i.test(m)) return new Error('That email address and password don’t match. Check them, or use Forgot password.');
+    if (/email not confirmed/i.test(m)) return new Error('This email address hasn’t been confirmed yet. Click the link in the email we sent when the account was made.');
+    if (/already registered|already been registered/i.test(m)) return new Error('There’s already an account for that email address. Sign in instead, or use Forgot password.');
+    if (/signups? not allowed|signup is disabled/i.test(m)) return new Error('New accounts can’t be made here. Ask the quiz owner to add you.');
+    if (/password should be at least|weak password/i.test(m)) return new Error('Choose a longer password: at least 8 characters.');
+    if (/rate limit|too many/i.test(m)) return new Error('Too many tries. Wait a few minutes and try again.');
+    return e instanceof Error ? e : new Error(m);
+  };
+  async function signIn(email, password) {
     const c = await client();
-    const { error } = await c.auth.signInWithOtp({ email, options: { emailRedirectTo: ROOT + 'start.html', shouldCreateUser: true } });
-    if (error) throw error;
+    const { data, error } = await c.auth.signInWithPassword({ email, password });
+    if (error) throw friendly(error);
+    return data.user;
+  }
+  /* returns 'signedIn', or 'confirm' when the account needs its email confirming first */
+  async function signUp(email, password) {
+    const c = await client();
+    const { data, error } = await c.auth.signUp({ email, password, options: { emailRedirectTo: ROOT + 'start.html' } });
+    if (error) throw friendly(error);
+    // Supabase answers an already-registered address with a user that has no identities, rather than an error
+    if (data.user && Array.isArray(data.user.identities) && !data.user.identities.length) throw friendly(new Error('already registered'));
+    return data.session ? 'signedIn' : 'confirm';
+  }
+  async function resetPassword(email) {
+    const c = await client();
+    const { error } = await c.auth.resetPasswordForEmail(email, { redirectTo: ROOT + 'start.html' });
+    if (error) throw friendly(error);
+  }
+  async function setPassword(password) {
+    const c = await client();
+    const { error } = await c.auth.updateUser({ password });
+    if (error) throw friendly(error);
   }
   async function signOut() { const c = await client(); setLink(null); await c.auth.signOut(); }
   async function onAuth(cb) { const c = await client(); c.auth.onAuthStateChange((ev, session) => cb((session && session.user) || null, ev)); }
@@ -154,6 +191,24 @@
     const l = link(); if (l && l.id === id) setLink(null);
   }
 
+  /* ---------- Getting the latest version ----------
+     If the quiz open here was saved from another device since this one last had it, and nothing has been
+     changed here since, swap in the newer version. Returns true when it did. If both changed, it's a
+     conflict, which autosave reports as usual. */
+  async function refreshLatest() {
+    const l = link();
+    if (!configured || !l || l.problem) return false;
+    const c = await client();
+    const { data: sess } = await c.auth.getSession();
+    if (!sess.session) return false;
+    const found = check(await c.from('quizzes').select('revision').eq('id', l.id));
+    if (!found.length) { setLink({ ...l, problem: 'gone' }); return false; }
+    if (found[0].revision === l.revision) return false;
+    if (fingerprint(snapshot()) !== l.hash) { setLink({ ...l, problem: 'conflict' }); return false; }
+    await open(l.id);
+    return true;
+  }
+
   /* ---------- Autosave ----------
      Runs on every page that calls QuizLib.autosave(). Only one tab saves at a time (Web Locks), and a save
      only goes through if the library row hasn't been changed elsewhere since this laptop last saw it. */
@@ -198,7 +253,7 @@
 
   window.QuizLib = {
     configured, client, snapshot, applySnapshot, isQuiz, titleOf, fingerprint, status, link, setLink,
-    user, signIn, signOut, onAuth, list, fetchQuiz, open, saveCurrent, rename, duplicate, remove, autosave,
+    user, signIn, signUp, resetPassword, setPassword, refreshLatest, signOut, onAuth, list, fetchQuiz, open, saveCurrent, rename, duplicate, remove, autosave,
     LINK_KEY: LINK
   };
 })();

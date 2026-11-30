@@ -145,7 +145,7 @@
     <button id="swGo" class="swgo" title="Click to start. Click again (or press T) after each question to restart from 0:00"><span id="swTime">0:00</span></button>
     <button id="swStop" class="swstop" title="Stop and clear the timer">■</button>
   </div>
-  <button id="loadQuiz" title="Load a quiz saved with Save quiz. Replaces the teams, rounds, scores, questions and start page notes here now">Load quiz</button>
+  <button id="loadQuiz" title="Load a quiz saved with Save quiz. Replaces the teams, rounds, scores, questions, start page notes and cartwall here now">Load quiz</button>
   <input type="file" id="loadFile" accept=".json,application/json" style="display:none">
   <button id="saveQuiz" title="Save the whole quiz (title, teams, rounds, scores, questions, start page notes and settings) as a file. It's saved like any download, to your Downloads folder unless the browser asks where to save">Save quiz</button>
   <a href="quiz_files/cartwall.html" target="quizCartwall" class="cbtn" id="cwMain" title="Open the cartwall in a window on the right of the screen, or bring it forward if it's already open">Cartwall</a>
@@ -734,7 +734,8 @@ document.getElementById('saveQuiz').onclick = async () => {
     scoring = { title: 'Quiz night', live: false, rounds: rounds().map((name, i) => ({ name, bonus: !!b[i] })), teams: [], lastRanks: null, useJoker: true };
   }
   let notes = ''; try { notes = localStorage.getItem('quizStartNotes') || ''; } catch {}
-  const data = { app: 'dk-quiz', version: 1, savedAt: new Date().toISOString(), scoring, questions: loadQ(), notes };
+  let cartwall = null; try { cartwall = JSON.parse(localStorage.getItem('quizCartwall')); } catch {}
+  const data = { app: 'dk-quiz', version: 1, savedAt: new Date().toISOString(), scoring, questions: loadQ(), notes, cartwall };
   const text = JSON.stringify(data, null, 2);
   const fname = ((scoring.title || 'Quiz').replace(/[\\/:*?"<>|]+/g, '').trim() || 'Quiz') + '.json';
   const btn = document.getElementById('saveQuiz');
@@ -757,12 +758,13 @@ document.getElementById('loadFile').addEventListener('change', async e => {
     tell("That doesn't look like a quiz file. Choose a file made with Save quiz."); return;
   }
   const saved = data.savedAt ? new Date(data.savedAt).toLocaleString() : 'unknown date';
-  if (!(await askConfirm(`Load "${data.scoring.title || file.name}" (saved ${saved})?\n\nThis replaces the teams, rounds, scores, questions and start page notes here now. Save this quiz first if you want to keep it.`, 'Load'))) return;
+  if (!(await askConfirm(`Load "${data.scoring.title || file.name}" (saved ${saved})?\n\nThis replaces the teams, rounds, scores, questions, start page notes and cartwall here now. Save this quiz first if you want to keep it.`, 'Load'))) return;
   try {
     localStorage.setItem(QKEY, JSON.stringify(data.questions || {}));
     localStorage.setItem(SKEY, JSON.stringify(data.scoring));
     localStorage.removeItem('quizRoundNames'); localStorage.removeItem('quizRoundBonus');
     if (data.notes) localStorage.setItem('quizStartNotes', data.notes); else localStorage.removeItem('quizStartNotes');   // start page notes
+    if (data.cartwall) localStorage.setItem('quizCartwall', JSON.stringify(data.cartwall)); else localStorage.removeItem('quizCartwall');   // the quiz's carts (sounds load from the sounds folder)
   } catch { tell("The quiz couldn't be loaded. The browser's storage may be full."); return; }
   if (window.QuizLib) QuizLib.setLink(null);   // a quiz from a file isn't the library quiz that was open, so don't save over it
   all = loadQ();

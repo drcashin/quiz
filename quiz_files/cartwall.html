@@ -33,6 +33,8 @@
   .tab input{width:110px;background:#fff;color:#111;border:0;border-radius:3px;padding:1px 4px;font-weight:600}
   .tab.add{min-width:0;padding:6px 11px;font-weight:700;color:var(--dim)}
   .spacer{flex:1}
+  #dirBtn{white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis}
+  #dirBtn.warn{background:#7a4b00;border-color:#e0a800;color:#fff}
   .grp{display:flex;align-items:center;gap:6px;color:var(--dim);font-size:13px}
   input[type=range]{accent-color:var(--accent);width:110px}
   .big{font-weight:700;padding:8px 16px}
@@ -105,6 +107,7 @@
   <div class="spacer"></div>
   <div class="grp">Master <input type="range" id="master" min="0" max="100" step="1"></div>
   <select id="output" title="Audio output device"></select>
+  <button id="dirBtn" title="The folder your sound files live in, e.g. on OneDrive. Carts remember where in it their file is, so they load by themselves on any laptop that has the same folder">Sounds folder</button>
   <button id="loadBtn" title="Load several WAVs into the empty carts on this page">Load WAVs</button>
   <button id="clearAllBtn" class="danger" title="Remove every cart on this page, including its saved audio. Other pages aren't touched">Clear page</button>
   <button id="editBtn" title="Edit mode: click a cart to set its label, colour and mode">Edit</button>
@@ -168,6 +171,8 @@
 <input type="file" id="fileMany" accept=".wav,audio/wav,audio/x-wav,audio/wave" multiple hidden>
 <div id="toast"></div>
 
+<script src="config.js"></script>
+<script src="library.js"></script>
 <script>
 "use strict";
 /* In-page confirm / message boxes. The browser's own confirm() and alert() pop-ups make Chrome take
@@ -334,22 +339,166 @@ const dbGet=(s,k)=>store(s,'readonly',o=>o.get(k));
 const dbPut=(s,k,v)=>store(s,'readwrite',o=>o.put(v,k));
 const dbDel=(s,k)=>store(s,'readwrite',o=>o.delete(k));
 let saveT=0;
-function save(){clearTimeout(saveT); saveT=setTimeout(()=>{dbPut('kv','state',state).catch(()=>{});},200);}
+function save(){clearTimeout(saveT); writeWall(); saveT=setTimeout(()=>{dbPut('kv','state',state).catch(()=>{});},200);}
+
+/* ---------------- each quiz has its own cartwall ----------------
+   The carts (which sound is where, names, colours, modes, gains), the pages and the layout belong to the quiz:
+   they're kept with it in this browser (quizCartwall), saved with it to the library and in Save quiz files,
+   and swapped in when another quiz is opened. The sound files themselves never leave this laptop: a cart
+   remembers where its file is inside your sounds folder (e.g. on OneDrive), and loads it from there.
+   Settings such as master level, output, fade and normalise stay with this laptop. */
+const WKEY='quizCartwall';
+const WALL_FIELDS=['cols','rows','pages','pageNames','carts','layoutV'];
+let lastWall=null;
+function wallOf(st){const w={v:1}; for(const k of WALL_FIELDS) w[k]=st[k]; return w;}
+function writeWall(){
+  const j=JSON.stringify(wallOf(state));
+  if(j===lastWall) return;
+  lastWall=j; try{localStorage.setItem(WKEY,j);}catch(e){toast('Couldn’t keep the carts with the quiz (browser storage full)');}
+}
+function readWall(){try{const w=JSON.parse(localStorage.getItem(WKEY)); return w&&typeof w==='object'&&w.carts?w:null;}catch(e){return null;}}
+function applyWall(w){
+  const d=defaults();
+  for(const k of WALL_FIELDS) state[k]=(w&&w[k]!==undefined)?w[k]:d[k];
+  if(!state.layoutV) state.layoutV=2;
+  if(!Array.isArray(state.pageNames)) state.pageNames=[];
+  state.page=Math.max(0,Math.min(state.pages-1,state.page||0));
+}
+// another quiz opened (from the library, Load quiz or New quiz): swap in its carts
+window.addEventListener('storage',async e=>{
+  if(e.key!==WKEY&&e.key!==null) return;
+  const j=localStorage.getItem(WKEY);
+  if(j===lastWall) return;
+  stopAll(); lastWall=j;
+  applyWall(readWall());
+  dbPut('kv','state',state).catch(()=>{});
+  renderTabs(); renderGrid();
+  await loadAudioAll();
+  toast('Carts switched to the quiz now open');
+});
+
+/* ---------------- the sounds folder (File System Access, Edge/Chrome) ---------------- */
+let soundsDir=null, dirOK=false;
+const canFolder=!!window.showDirectoryPicker;
+async function initDir(){
+  if(!canFolder||!db) return;
+  try{soundsDir=await dbGet('kv','soundsDir')||null;}catch(e){soundsDir=null;}
+  try{dirOK=!!soundsDir&&(await soundsDir.queryPermission({mode:'read'}))==='granted';}catch(e){dirOK=false;}
+}
+const missingCount=()=>Object.values(state.carts).filter(c=>c.fileKey&&!buffers.has(c.fileKey)).length;
+function paintDirBtn(){
+  const b=$('#dirBtn'); if(!canFolder){b.style.display='none';return;}
+  const miss=missingCount();
+  b.classList.toggle('warn',!dirOK&&(miss>0||!soundsDir));
+  b.textContent=dirOK?'📁 '+soundsDir.name:soundsDir?(miss?`Connect sounds folder (${miss} missing)`:'Connect sounds folder'):'Choose sounds folder';
+  b.title=dirOK?`Sounds folder: ${soundsDir.name}. Click to choose a different folder`
+    :soundsDir?`Click to let this page read "${soundsDir.name}" again (the browser asks once each time it restarts, unless you choose "Allow on every visit")`
+    :'Choose the folder your sound files live in, e.g. on OneDrive. Carts then remember where their file is, and load it by themselves on any laptop with that folder';
+}
+/* choose=true picks a (new) folder; otherwise asks again for the remembered one. Needs a click to have just happened. */
+async function connectDir(choose){
+  if(!canFolder){toast('This browser can’t link to a folder. Use Edge or Chrome');return false;}
+  try{
+    if(soundsDir&&!choose){dirOK=(await soundsDir.requestPermission({mode:'read'}))==='granted';}
+    else{
+      const d=await window.showDirectoryPicker({id:'quizSounds',mode:'read'});
+      soundsDir=d; dirOK=true; await dbPut('kv','soundsDir',d).catch(()=>{});
+    }
+  }catch(e){paintDirBtn(); return false;}   // cancelled
+  paintDirBtn();
+  if(dirOK){await relinkByName(); await loadAudioAll(); toast('Sounds folder: '+soundsDir.name);}
+  return dirOK;
+}
+document.getElementById('dirBtn').onclick=async e=>{
+  e.currentTarget.blur();
+  if(dirOK){ if(await askConfirm(`Sounds folder: ${soundsDir.name}\n\nChoose a different folder? Carts look for their files at the same place inside the new one.`,'Choose folder')) connectDir(true); return; }
+  connectDir(!soundsDir);
+};
+/* the file at "Round 3/Intro.wav" inside the sounds folder */
+async function fileAt(path){
+  const parts=path.split('/'); let d=soundsDir;
+  for(const p of parts.slice(0,-1)) d=await d.getDirectoryHandle(p);
+  return (await d.getFileHandle(parts[parts.length-1])).getFile();
+}
+/* where a picked or dropped file sits inside the sounds folder, or null if it's somewhere else */
+async function pathOf(h){
+  if(!soundsDir||!h||!soundsDir.resolve) return null;
+  try{const r=await soundsDir.resolve(h); return r&&r.length?r.join('/'):null;}catch(e){return null;}
+}
+/* Carts whose file isn't linked to the folder yet (loaded before this existed, or from elsewhere):
+   find a file with the same name in the sounds folder, and link to that */
+async function relinkByName(){
+  const loose=Object.values(state.carts).filter(c=>c.fileKey&&!c.path&&c.fileName);
+  if(!loose.length||!dirOK) return;
+  const found=new Map(); let seen=0;
+  async function walk(d,pre,depth){
+    for await (const [name,h] of d.entries()){
+      if(++seen>20000) return;
+      if(h.kind==='file'){ if(/\.wave?$/i.test(name)){const k=name.toLowerCase(); found.set(k,found.has(k)?false:pre+name);} }
+      else if(depth<6&&!name.startsWith('.')) await walk(h,pre+name+'/',depth+1);
+    }
+  }
+  try{await walk(soundsDir,'',0);}catch(e){}
+  let n=0;
+  for(const c of loose){
+    const p=found.get(c.fileName.toLowerCase());
+    if(p){const nk='p:'+p; if(buffers.has(c.fileKey)&&!buffers.has(nk)) buffers.set(nk,buffers.get(c.fileKey)); c.path=p; c.fileKey=nk; c.lkey=c.wkey=nk; n++;}
+  }
+  if(n){save(); renderGrid(); toast(`Linked ${n} cart${n===1?'':'s'} to files in the sounds folder`);}
+}
+/* Get one file's audio ready: from the sounds folder if it's connected (and the copy kept in this browser
+   if the file hasn't changed), otherwise from the copy kept in this browser. */
+async function loadKey(key,path){
+  if(buffers.has(key)) return true;
+  let ab=null;
+  if(path&&dirOK){
+    try{
+      const f=await fileAt(path);
+      const rec=await dbGet('files',key).catch(()=>null);
+      if(rec&&rec.ab&&rec.size===f.size&&rec.mod===f.lastModified) ab=rec.ab;
+      else{ab=await f.arrayBuffer(); dbPut('files',key,{ab,size:f.size,mod:f.lastModified}).catch(()=>{});}
+    }catch(e){}
+  }
+  if(!ab){const rec=await dbGet('files',key).catch(()=>null); if(rec) ab=rec.ab||rec;}   // older copies are kept as plain data
+  if(!ab) return false;
+  try{buffers.set(key,await ctx.decodeAudioData(ab.slice(0))); return true;}catch(e){return false;}
+}
+let loadingAll=null;
+async function loadAudioAll(){
+  if(loadingAll) return loadingAll;
+  loadingAll=(async()=>{
+    const want=new Map();
+    for(const c of Object.values(state.carts)) if(c.fileKey&&!buffers.has(c.fileKey)) want.set(c.fileKey,c.path||null);
+    let n=0; const total=want.size;
+    const upd=()=>{$('#armSub').textContent=total?`Loading audio ${n}/${total}…`:'Ready';};
+    upd();
+    await Promise.all([...want].map(async([k,p])=>{await loadKey(k,p); n++; upd();}));
+    for(const c of Object.values(state.carts)) if(c.fileKey&&buffers.has(c.fileKey)&&c.wkey!==c.fileKey){ try{c.wave=wavePeaks(buffers.get(c.fileKey)); c.wkey=c.fileKey;}catch(e){} }
+    const todo=Object.values(state.carts).filter(c=>c.fileKey&&buffers.has(c.fileKey)&&c.lkey!==c.fileKey);
+    for(const c of todo){ $('#armSub').textContent=`Measuring loudness ${todo.indexOf(c)+1}/${todo.length}…`; try{Object.assign(c,await measureLoudness(buffers.get(c.fileKey)),{lkey:c.fileKey});}catch(e){} }
+    if(todo.length||total) save();
+    const used=new Set(Object.values(state.carts).map(c=>c.fileKey).filter(Boolean)).size, miss=missingCount();
+    $('#armSub').textContent=used?`${used-miss} sound${used-miss===1?'':'s'} loaded and ready`+(miss?` · ${miss} cart${miss===1?'':'s'} missing${soundsDir&&!dirOK?': click to connect the sounds folder':''}`:''):'Ready — load some WAVs once armed';
+    renderGrid(); paintDirBtn();
+  })();
+  try{await loadingAll;}finally{loadingAll=null;}
+}
 
 /* ---------------- loading files ---------------- */
 const isWav=f=>/\.wave?$/i.test(f.name)||/wav/i.test(f.type);
 const newKey=()=>'f'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const baseName=n=>(n||'').replace(/\.wave?$/i,'');
 
-async function assignFile(id,file){
+/* path: where the file is inside the sounds folder, or null if it's elsewhere (then it only plays on this laptop) */
+async function assignFile(id,file,path){
   if(!isWav(file)){toast(`${file.name} isn't a .wav — skipped`);return false;}
   const ab=await file.arrayBuffer();
   let buf;
   try{buf=await ctx.decodeAudioData(ab.slice(0));}
   catch(e){toast(`Couldn't decode ${file.name}`);return false;}
-  const key=newKey();
+  const key=path?'p:'+path:newKey();
   buffers.set(key,buf);
-  try{await dbPut('files',key,ab);}catch(e){toast('Loaded, but not saved for next time (storage unavailable/full)');}
+  try{await dbPut('files',key,{ab,size:file.size,mod:file.lastModified});}catch(e){toast('Loaded, but not saved for next time (storage unavailable/full)');}
   const c=state.carts[id]||(state.carts[id]={});
   const old=c.fileKey;
   stopCart(id);
@@ -358,26 +507,28 @@ async function assignFile(id,file){
   if(!c.mode) c.mode='toggle';
   if(c.gain==null) c.gain=0;
   c.fileKey=key; c.fileName=file.name; c.duration=buf.duration;
+  if(path) c.path=path; else delete c.path;
   Object.assign(c,await measureLoudness(buf),{lkey:key},{wave:wavePeaks(buf),wkey:key});
   if(old) gcFile(old);
   save(); paintCart(id);
   return true;
 }
-function gcFile(key){
-  if(Object.values(state.carts).some(c=>c.fileKey===key)) return;
-  buffers.delete(key); dbDel('files',key).catch(()=>{});
-}
-async function fillFrom(files,startIdx,onlyEmpty){
-  const list=[...files].filter(isWav).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
+/* Audio kept in this browser isn't deleted when a cart is cleared: the same file may be on another quiz's cartwall. */
+function gcFile(key){}
+/* items: [{file, path}] */
+async function fillFrom(items,startIdx,onlyEmpty){
+  const list=[...items].filter(x=>isWav(x.file)).sort((a,b)=>a.file.name.localeCompare(b.file.name,undefined,{numeric:true}));
   if(!list.length){toast('No .wav files found');return;}
   const n=state.cols*state.rows; let i=startIdx, done=0;
   for(const f of list){
     if(onlyEmpty) while(i<n&&state.carts[cid(i)]&&state.carts[cid(i)].fileKey) i++;
     if(i>=n){toast(`Page full — ${list.length-done} file(s) not loaded`);break;}
-    if(await assignFile(cid(i),f)) done++;
+    if(await assignFile(cid(i),f.file,f.path)) done++;
     i++;
   }
-  if(done>1) toast(`Loaded ${done} carts`);
+  const outside=list.slice(0,done).filter(x=>!x.path).length;
+  if(outside&&canFolder) toast(soundsDir?`${outside===1?'That file isn’t':outside+' files aren’t'} in your sounds folder (${soundsDir.name}), so ${outside===1?'it':'they'}’ll only play on this laptop`:'Tip: choose a sounds folder (top bar) so carts load by themselves on other laptops');
+  else if(done>1) toast(`Loaded ${done} carts`);
 }
 function clearCart(id){
   const c=state.carts[id]; if(!c) return;
@@ -516,7 +667,7 @@ function paintCart(id){
     if(c.wave&&c.wkey===c.fileKey) r.el.style.setProperty('--wave',waveCSS(c.wave)); else r.el.style.removeProperty('--wave');
     setLabel(r.label,c.label||baseName(c.fileName));
     r.mode.textContent=MODEICON[c.mode||'toggle'];
-    r.el.title=(c.fileName||'')+(buffers.has(c.fileKey)?'':' — audio missing, reload the file');
+    r.el.title=(c.path||c.fileName||'')+(buffers.has(c.fileKey)?'':c.path?' — not loaded: connect the sounds folder':' — audio missing, load the file again');
   }
   paintState(id);
 }
@@ -560,7 +711,11 @@ grid.addEventListener('pointerdown',e=>{
   const id=el.dataset.id, c=state.carts[id];
   if(editing){openEditor(id);return;}
   if(!c||!c.fileKey){pickOne(id);return;}
-  if(!buffers.has(c.fileKey)){toast('Audio missing for this cart — right-click to reload the WAV');return;}
+  if(!buffers.has(c.fileKey)){
+    if(c.path&&soundsDir&&!dirOK){connectDir(false); return;}   // this click lets the page read the sounds folder again
+    toast(c.path?(soundsDir?`Can't find ${c.path} in ${soundsDir.name}`:'Choose your sounds folder (top bar) to load this cart'):'Audio missing for this cart — right-click to reload the WAV');
+    return;
+  }
   trigger(id);
 });
 grid.addEventListener('contextmenu',e=>{
@@ -578,19 +733,43 @@ grid.addEventListener('dragover',e=>{
 grid.addEventListener('dragleave',e=>{if(!grid.contains(e.relatedTarget)){dropEl&&dropEl.classList.remove('drop');dropEl=null;}});
 grid.addEventListener('drop',e=>{
   e.preventDefault(); dropEl&&dropEl.classList.remove('drop'); dropEl=null;
-  const files=e.dataTransfer.files; if(!files.length) return;
+  const files=[...e.dataTransfer.files]; if(!files.length) return;
+  // ask for the dropped files' handles straight away (they're only available during the drop), to find where they are
+  const hs=[...e.dataTransfer.items].filter(i=>i.kind==='file').map(i=>i.getAsFileSystemHandle?i.getAsFileSystemHandle().catch(()=>null):Promise.resolve(null));
   const el=e.target.closest('.cart');
-  if(el) fillFrom(files,+el.dataset.i,false); else fillFrom(files,0,true);
+  (async()=>{
+    const handles=await Promise.all(hs);
+    const items=await Promise.all(files.map(async(f,k)=>({file:f,path:await pathOf(handles[k])})));
+    if(el) fillFrom(items,+el.dataset.i,false); else fillFrom(items,0,true);
+  })();
 });
 document.addEventListener('dragover',e=>e.preventDefault());
 document.addEventListener('drop',e=>e.preventDefault());
 
 /* file pickers */
 let pickTarget=null;
-function pickOne(id){pickTarget=id; $('#fileOne').value=''; $('#fileOne').click();}
-$('#fileOne').onchange=async e=>{const f=e.target.files[0]; if(f&&pickTarget){await assignFile(pickTarget,f); if($('#editDlg').open) fillEditor();}};
-$('#loadBtn').onclick=e=>{e.currentTarget.blur(); $('#fileMany').value=''; $('#fileMany').click();};
-$('#fileMany').onchange=e=>fillFrom(e.target.files,0,true);
+/* Edge/Chrome: the file picker starts in the sounds folder, and tells us where the chosen file is */
+async function pickHandles(multiple){
+  const opts={id:'quizSoundFiles',multiple,types:[{description:'WAV audio',accept:{'audio/wav':['.wav','.wave']}}]};
+  if(soundsDir) opts.startIn=soundsDir;
+  try{return await window.showOpenFilePicker(opts);}
+  catch(e){ if(e&&e.name==='AbortError') return []; delete opts.startIn; try{return await window.showOpenFilePicker(opts);}catch(e2){return [];} }
+}
+async function handlesToItems(hs){return Promise.all(hs.map(async h=>({file:await h.getFile(),path:await pathOf(h)})));}
+async function pickOne(id){
+  pickTarget=id;
+  if(!window.showOpenFilePicker){$('#fileOne').value=''; $('#fileOne').click(); return;}
+  const [it]=await handlesToItems(await pickHandles(false)); if(!it) return;
+  await assignFile(id,it.file,it.path);
+  if(!it.path&&canFolder) toast(soundsDir?`That file isn’t in your sounds folder (${soundsDir.name}), so it’ll only play on this laptop`:'Tip: choose a sounds folder (top bar) so carts load by themselves on other laptops');
+  if($('#editDlg').open) fillEditor();
+}
+$('#fileOne').onchange=async e=>{const f=e.target.files[0]; if(f&&pickTarget){await assignFile(pickTarget,f,null); if($('#editDlg').open) fillEditor();}};
+$('#loadBtn').onclick=async e=>{e.currentTarget.blur();
+  if(!window.showOpenFilePicker){$('#fileMany').value=''; $('#fileMany').click(); return;}
+  const items=await handlesToItems(await pickHandles(true)); if(items.length) fillFrom(items,0,true);
+};
+$('#fileMany').onchange=e=>fillFrom([...e.target.files].map(f=>({file:f,path:null})),0,true);
 
 /* keyboard */
 const dialogOpen=()=>!!document.querySelector('dialog[open]');
@@ -625,7 +804,7 @@ function fillEditor(){
   $('#edTitle').textContent=`Cart ${i+1}  ·  ${pageName(state.page)}`;
   $('#edLabel').value=c.label||''; $('#edMode').value=c.mode||'toggle';
   $('#edGain').value=c.gain||0; $('#edGainV').textContent=((c.gain||0)>0?'+':'')+(c.gain||0)+' dB';
-  $('#edFile').textContent=c.fileName?`${c.fileName} (${fmt(c.duration||0)})${buffers.has(c.fileKey)?'':' — audio missing'}`:'No file';
+  $('#edFile').textContent=c.fileName?`${c.path||c.fileName} (${fmt(c.duration||0)})${c.path?'':' · only on this laptop (not in the sounds folder)'}${buffers.has(c.fileKey)?'':' — audio missing'}`:'No file';
   if(c.fileName&&c.lufs!=null&&isFinite(c.lufs)){const nd=normDb(c); $('#edFile').textContent+=`  ·  ${c.lufs.toFixed(1)} LUFS, peak ${c.peak.toFixed(1)} dB`+(state.normalise!==false?`  ·  normalised ${nd>=0?'+':''}${nd.toFixed(1)} dB`:'');}
   swWrap.querySelectorAll('.sw').forEach(s=>s.classList.toggle('sel',s.dataset.c===c.color));
   const has=!!c.fileKey;
@@ -717,7 +896,7 @@ async function arm(){
   if(ctx.state==='running') $('#arm').classList.add('hidden');
   setTimeout(showLatency,300);
 }
-$('#arm').addEventListener('pointerdown',e=>{e.preventDefault(); arm();});
+$('#arm').addEventListener('pointerdown',e=>{e.preventDefault(); arm(); if(soundsDir&&!dirOK&&missingCount()) connectDir(false);});
 window.addEventListener('keydown',()=>{if(ctx&&ctx.state!=='running') arm();},true);
 
 /* ---------------- quiz integration: jump to the page whose name starts with e.g. "R1" ---------------- */
@@ -753,29 +932,20 @@ if('BroadcastChannel' in window){ const qb=new BroadcastChannel('quiz-cartwall')
       }
     }}
   catch(e){db=null; toast("Browser storage unavailable — carts won't be remembered");}
+  // the carts belong to the quiz open now; the first time, the carts already here become the current quiz's
+  { const w=readWall(); if(w){ applyWall(w); lastWall=localStorage.getItem(WKEY); } else writeWall(); }
   $('#master').value=state.master; master.gain.value=masterGain(state.master);
   renderTabs(); renderGrid();
   { const pp=new URLSearchParams(location.search).get('page'); if(pp) gotoPagePrefix(pp); }
-
-  const keys=[...new Set(Object.values(state.carts).map(c=>c.fileKey).filter(Boolean))];
-  let n=0; const upd=()=>{$('#armSub').textContent=keys.length?`Decoding audio ${n}/${keys.length}…`:'Ready';};
-  upd(); setStatus('Loading…');
-  await Promise.all(keys.map(async k=>{
-    try{const ab=await dbGet('files',k); if(ab) buffers.set(k,await ctx.decodeAudioData(ab));}catch(e){}
-    n++; upd();
-  }));
-  for(const c of Object.values(state.carts)) if(c.fileKey&&buffers.has(c.fileKey)&&c.wkey!==c.fileKey){ try{c.wave=wavePeaks(buffers.get(c.fileKey)); c.wkey=c.fileKey; save();}catch(e){} }
-  const todo=Object.values(state.carts).filter(c=>c.fileKey&&buffers.has(c.fileKey)&&c.lkey!==c.fileKey);
-  for(const c of todo){ $('#armSub').textContent=`Measuring loudness ${todo.indexOf(c)+1}/${todo.length}…`; try{Object.assign(c,await measureLoudness(buffers.get(c.fileKey)),{lkey:c.fileKey});}catch(e){} }
-  if(todo.length) save();
-  const missing=keys.filter(k=>!buffers.has(k)).length;
-  $('#armSub').textContent=keys.length?`${keys.length-missing} carts loaded and ready`+(missing?` · ${missing} missing`:''):'Ready — load some WAVs once armed';
-  renderGrid();
+  setStatus('Loading…');
+  await initDir(); paintDirBtn();
+  await loadAudioAll();
   if(state.sinkId&&ctx.setSinkId){try{await ctx.setSinkId(state.sinkId);}catch(e){}}
   populateOutputs();
   if(navigator.mediaDevices) navigator.mediaDevices.addEventListener?.('devicechange',populateOutputs);
   if(ctx.state==='running') $('#arm').classList.add('hidden');
   showLatency();
+  if(window.QuizLib) QuizLib.autosave();   // the carts are part of the quiz: keep its library copy up to date while signed in
 })();
 </script>
 </body>
