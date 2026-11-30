@@ -932,8 +932,9 @@ if('BroadcastChannel' in window){ const qb=new BroadcastChannel('quiz-cartwall')
       }
     }}
   catch(e){db=null; toast("Browser storage unavailable — carts won't be remembered");}
-  // the carts belong to the quiz open now; the first time, the carts already here become the current quiz's
-  { const w=readWall(); if(w){ applyWall(w); lastWall=localStorage.getItem(WKEY); } else writeWall(); }
+  // the carts belong to the quiz open now; a quiz with none saved starts with an empty cartwall
+  // (never the carts left over on this laptop from another quiz)
+  { const w=readWall(); applyWall(w); lastWall=w?localStorage.getItem(WKEY):null; }
   $('#master').value=state.master; master.gain.value=masterGain(state.master);
   renderTabs(); renderGrid();
   { const pp=new URLSearchParams(location.search).get('page'); if(pp) gotoPagePrefix(pp); }
