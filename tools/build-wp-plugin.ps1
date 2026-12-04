@@ -18,6 +18,11 @@ foreach ($f in 'start.html', 'quiz.html', 'quiz.ico') { Copy-Item (Join-Path $ro
 foreach ($f in 'scoreboard.html', 'leaderboard.html', 'cartwall.html', 'countdown30.wav', 'wallpaper.jpg', 'quiz.ico') {
   Copy-Item (Join-Path $root "quiz_files\$f") (Join-Path $app 'quiz_files')
 }
+# optional sounds, if they're there
+foreach ($f in 'drumroll.wav', 'drumroll.mp3') {
+  $src = Join-Path $root "quiz_files\$f"
+  if (Test-Path $src) { Copy-Item $src (Join-Path $app 'quiz_files') }
+}
 # 2. The WordPress versions of library.js and config.js
 Copy-Item (Join-Path $plugin 'app-overrides\quiz_files\*') (Join-Path $app 'quiz_files') -Force
 

@@ -266,7 +266,7 @@ function apply(msg) {
       r.querySelector('.plabel').style.left = '0%';
       r.querySelector('.score').dataset.v = 0;
     });
-    let t = 600;
+    let t = 600 + Math.max(0, +msg.revealDelay || 0);   // revealDelay: a wait so a long drum roll ends as 1st place lands (sent by the scoreboard)
     for (let i = sorted.length - 1; i >= 0; i--) {
       const e = sorted[i];
       timers.push(setTimeout(() => paint(e, 900), t));

@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Dave Knottleys Quiz
  * Description:       Runs quiz nights from the browser: questions, scoreboard, projector leaderboard and cartwall, with each quizmaster's quizzes kept privately on this site. The quiz app is at /quiz/.
- * Version:           1.0.2
+ * Version:           1.0.7
  * Requires at least: 6.5
  * Requires PHP:      8.0
  * Author:            Dave Knottley
@@ -12,7 +12,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'DKQ_VERSION', '1.0.2' );
+define( 'DKQ_VERSION', '1.0.7' );
 define( 'DKQ_FILE', __FILE__ );
 define( 'DKQ_DIR', plugin_dir_path( __FILE__ ) );
 define( 'DKQ_URL', plugin_dir_url( __FILE__ ) );

@@ -108,9 +108,39 @@ function dkq_app_serve() {
 		status_header( 304 );
 		exit;
 	}
-	status_header( 200 );
+	$size = filesize( $file );
 	header( 'Content-Type: ' . $types[ $ext ] );
-	header( 'Content-Length: ' . filesize( $file ) );
+	header( 'Accept-Ranges: bytes' );
+	// Byte ranges, so sounds can be started part-way through (the countdown sound jumps to the right second)
+	if ( preg_match( '/^bytes=(\d*)-(\d*)$/', (string) ( $_SERVER['HTTP_RANGE'] ?? '' ), $m ) && ( '' !== $m[1] || '' !== $m[2] ) ) {
+		if ( '' === $m[1] ) {
+			$start = max( 0, $size - (int) $m[2] );
+			$end   = $size - 1;
+		} else {
+			$start = (int) $m[1];
+			$end   = '' === $m[2] ? $size - 1 : min( (int) $m[2], $size - 1 );
+		}
+		if ( $start > $end || $start >= $size ) {
+			status_header( 416 );
+			header( "Content-Range: bytes */$size" );
+			exit;
+		}
+		status_header( 206 );
+		header( "Content-Range: bytes $start-$end/$size" );
+		header( 'Content-Length: ' . ( $end - $start + 1 ) );
+		$fh = fopen( $file, 'rb' );
+		fseek( $fh, $start );
+		$left = $end - $start + 1;
+		while ( $left > 0 && ! feof( $fh ) ) {
+			$chunk = fread( $fh, min( 65536, $left ) );
+			echo $chunk; // phpcs:ignore WordPress.Security.EscapeOutput -- file bytes
+			$left -= strlen( $chunk );
+		}
+		fclose( $fh );
+		exit;
+	}
+	status_header( 200 );
+	header( 'Content-Length: ' . $size );
 	readfile( $file );
 	exit;
 }

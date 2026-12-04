@@ -32,6 +32,8 @@
   input:focus, select:focus { outline:2px solid var(--accent); outline-offset:-1px; }
   .toggle { display:flex; align-items:center; gap:6px; padding:8px 12px; border:1px solid #c9c7bf; border-radius:8px; background:#fff; cursor:pointer; user-select:none; }
   .toggle input { width:18px; height:18px; }
+  #crashBit { color:#6b6a65; font-size:13px; white-space:nowrap; }
+  #crashAt { width:46px !important; height:auto !important; font:inherit; font-size:13px; padding:2px 4px; border:1px solid #c9c7bf; border-radius:5px; text-align:center; }
   #status { color:var(--muted); font-size:13px; margin-left:auto; }
   #status.ok::before { content:"● "; color:#1d9e55; }
   #status.off::before { content:"● "; color:#c44; }
@@ -69,6 +71,9 @@
   .bonbtn:hover { background:#e1eefc; color:#2f6fd6; }
   .bonbtn.on { color:#fff; background:#2f6fd6; border:1px solid #2f6fd6; }
   .score.bad { outline:2px solid #e24b4a; outline-offset:-1px; }
+  .score.over { background:#fdecea; color:#b3261e; font-weight:700; }   /* more than the round's points available */
+  #capTip { position:fixed; z-index:50; background:#b3261e; color:#fff; font-size:12px; padding:4px 8px; border-radius:6px; pointer-events:none; white-space:nowrap; opacity:0; transition:opacity .15s; }
+  #capTip.on { opacity:1; }
   th.hcol, td.hcol { background:var(--hcap); }
   td.hro { text-align:center; font-weight:700; color:#6b6a65; font-variant-numeric:tabular-nums; cursor:default; }
   td.joker { background:var(--joker); }
@@ -121,6 +126,8 @@
     <label class="toggle" title="When on, every score change appears on the leaderboard straight away"><input type="checkbox" id="live"> Live updates</label>
     <button id="reveal" class="big">Reveal scores</button>
     <button id="revealDramatic" class="big">Big reveal</button>
+    <label class="toggle" id="drumWrap" title="Plays drumroll.wav (in quiz_files) with the Big reveal, timed so it ends as the winner's score finishes counting up. Sound plays from this laptop."><input type="checkbox" id="drum" checked> Drum roll
+      <span id="crashBit" title="Seconds into the drum roll where the crash is. Found by itself when it can be; type a number to set it yourself, or clear it to go back to finding it">· crash at <input id="crashAt" inputmode="decimal" maxlength="5" placeholder="auto" autocomplete="off"> s</span></label>
     <span id="status" class="off">Leaderboard not open</span>
   </div>
 
@@ -323,6 +330,30 @@ function render() {
   document.getElementById('wallDimOut').textContent = Math.round(wallDim() * 100) + '%';
   document.getElementById('barColour').value = state.barColour || '#910885';
   updateTotals();
+  markOver();
+}
+
+/* ---------- Points available caps the scores ----------
+   With a round's points available filled in (bottom row), a score for that round can't be typed above it:
+   it's capped, and a short note says why. Scores already above it (if the number available is lowered
+   afterwards) are shown in red until they're corrected. */
+const capOf = ri => { const a = state.rounds[ri] && state.rounds[ri].avail; return a > 0 ? a : null; };
+function markOver() {
+  document.querySelectorAll('.score.s').forEach(el => {
+    const cap = capOf(+el.dataset.r), v = el.value === '' ? null : +el.value;
+    const over = cap !== null && v !== null && v > cap;
+    el.classList.toggle('over', over);
+    el.title = over ? `More than the ${cap} points available in this round` : '';
+  });
+}
+let capTipT;
+function capTip(el, cap) {
+  let tip = document.getElementById('capTip');
+  if (!tip) { tip = document.createElement('div'); tip.id = 'capTip'; document.body.appendChild(tip); }
+  tip.textContent = `Only ${cap} point${cap === 1 ? '' : 's'} available in this round`;
+  const r = el.getBoundingClientRect();
+  tip.style.left = Math.max(4, r.left + r.width / 2 - 90) + 'px'; tip.style.top = (r.bottom + 4) + 'px';
+  tip.classList.add('on'); clearTimeout(capTipT); capTipT = setTimeout(() => tip.classList.remove('on'), 1800);
 }
 
 const nameCanvas = document.createElement('canvas').getContext('2d');
@@ -360,6 +391,124 @@ function send(msg) {
   if (boardWin && !boardWin.closed) { try { boardWin.postMessage(msg, '*'); } catch {} }
 }
 
+/* ---------- Drum roll for the Big reveal ----------
+   quiz_files/drumroll.wav (or .mp3), played from this laptop like the countdown sound. The leaderboard adds teams
+   from last to first (0.6 s, then 0.9 s apart, 1.8 s apart for the top three, each taking 0.9 s to count up), so the
+   reveal's length depends on the number of teams. The drum roll is lined up so its crash (the loudest sudden hit,
+   found by listening to the file when the page opens) sounds just as 1st place's bar finishes. A long drum roll
+   doesn't play from the beginning: it starts part-way in, fading up over a second, at the point that leaves exactly
+   the reveal's length before the crash. So one long roll suits any number of teams. A build-up shorter than the
+   reveal starts part-way through the reveal instead. If the crash can't be found, the end of the file is used. */
+const DRUM_FADE = 1000;
+const REVEAL_START = 600, REVEAL_GAP = 900, REVEAL_GAP_TOP = 1800, REVEAL_ANIM = 900;
+function revealLength(n) {
+  if (n < 1) return 0;
+  let t = REVEAL_START;
+  for (let i = n - 1; i >= 1; i--) t += i <= 3 ? REVEAL_GAP_TOP : REVEAL_GAP;
+  return t + REVEAL_ANIM;
+}
+const drum = new Audio('drumroll.wav');
+drum.preload = 'auto';
+let drumOk = false, drumTimer = null, drumHit = null;   // drumHit: seconds into the file where the crash was found
+// a crash time typed in by hand (kept on this laptop) wins over the one found
+const crashBox = document.getElementById('crashAt');
+let crashSet = null; try { const v = parseFloat(localStorage.getItem('quizDrumCrash')); if (v > 0) crashSet = v; } catch {}
+function showCrash() { if (document.activeElement !== crashBox) crashBox.value = crashSet !== null ? String(crashSet) : drumHit !== null ? drumHit.toFixed(1) : ''; crashBox.style.fontWeight = crashSet !== null ? '700' : ''; }
+crashBox.addEventListener('click', e => e.preventDefault());   // typing here mustn't tick or untick Drum roll
+crashBox.addEventListener('input', () => {
+  const v = parseFloat(crashBox.value.replace(',', '.'));
+  crashSet = v > 0 ? Math.round(v * 10) / 10 : null;
+  try { if (crashSet !== null) localStorage.setItem('quizDrumCrash', String(crashSet)); else localStorage.removeItem('quizDrumCrash'); } catch {}
+});
+crashBox.addEventListener('blur', showCrash);
+crashBox.addEventListener('keydown', e => { if (e.key === 'Enter') crashBox.blur(); });
+drum.addEventListener('loadedmetadata', () => { drumOk = isFinite(drum.duration) && drum.duration > 0; if (drumOk) findCrash(drum.src); });
+/* Find the crash: the 10 ms slice that jumps furthest above the 200 ms before it, among the loud slices in
+   the second half of the file. */
+async function findCrash(src) {
+  try {
+    const buf = await (await fetch(src)).arrayBuffer();
+    const ac = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 44100);
+    const a = await ac.decodeAudioData(buf);
+    drumBuf = a;   // played through Web Audio, which can start part-way in precisely
+    const W = Math.max(1, Math.round(a.sampleRate * 0.01)), n = Math.floor(a.length / W), rms = new Float32Array(n);
+    const ch = []; for (let c = 0; c < a.numberOfChannels; c++) ch.push(a.getChannelData(c));
+    for (let i = 0; i < n; i++) { let sum = 0; for (let j = i * W; j < (i + 1) * W; j++) { let v = 0; for (const d of ch) v += d[j]; v /= ch.length; sum += v * v; } rms[i] = Math.sqrt(sum / W); }
+    let max = 0; for (const v of rms) max = Math.max(max, v);
+    let best = -1, bestR = 0;
+    for (let i = Math.max(20, Math.floor(n * 0.5)); i < n; i++) {
+      if (rms[i] < max * 0.5) continue;
+      let prev = 0; for (let k = i - 20; k < i; k++) prev += rms[k]; prev /= 20;
+      const r = rms[i] / (prev + 1e-4);
+      if (r > bestR) { bestR = r; best = i; }
+    }
+    drumHit = best >= 0 && bestR > 1.5 ? best * 0.01 : null;   // needs a clear jump, or it's not a crash
+  } catch { drumHit = null; }   // pages opened straight from disk (file://) can't read the file: type the crash time in, or the end is used
+  showCrash();
+  const w = document.getElementById('drumWrap');
+  w.title = 'Plays ' + decodeURIComponent(drum.src.split('/').pop()) + ' (in quiz_files) with the Big reveal, '
+    + (drumHit !== null ? `timed so its crash (found ${drumHit.toFixed(1)} s in) sounds as the winner's bar finishes. ` : 'timed so its crash sounds as the winner\'s bar finishes. The crash couldn\'t be found by itself here, so type the time it happens in the box (otherwise the end of the sound is used). ')
+    + 'Sound plays from this laptop.';
+}
+drum.addEventListener('error', () => {
+  if (!/\.mp3$/.test(drum.src)) { drum.src = 'drumroll.mp3'; drum.load(); return; }   // try an mp3 instead
+  drumOk = false;
+  const w = document.getElementById('drumWrap'); w.style.opacity = .45;
+  w.title = 'No drum roll yet: put a sound called drumroll.wav (or drumroll.mp3) in the quiz_files folder, then reload this page.';
+  document.getElementById('crashBit').style.display = 'none';
+});
+showCrash();
+try { const v = localStorage.getItem('quizDrumRoll'); if (v !== null) document.getElementById('drum').checked = v === '1'; } catch {}
+document.getElementById('drum').addEventListener('change', e => { try { localStorage.setItem('quizDrumRoll', e.target.checked ? '1' : '0'); } catch {} if (!e.target.checked) drumStop(); });
+let fadeTimer = null, drumBuf = null, dctx = null, drumNode = null;
+function drumStop() {
+  clearTimeout(drumTimer); clearInterval(fadeTimer); if (!drum.paused) drum.pause(); drum.volume = 1;
+  if (drumNode) { try { drumNode.stop(); } catch {} drumNode = null; }
+}
+function drumFadeIn() {
+  clearInterval(fadeTimer);
+  const t0 = performance.now();
+  drum.volume = 0;
+  fadeTimer = setInterval(() => {
+    const k = Math.min(1, (performance.now() - t0) / DRUM_FADE);
+    drum.volume = k * k;   // eases in, which sounds smoother than a straight ramp
+    if (k >= 1) clearInterval(fadeTimer);
+  }, 25);
+}
+/* returns how long the leaderboard should wait before starting the reveal (ms) */
+function drumStart(teams) {
+  drumStop();
+  if (!drumOk || !document.getElementById('drum').checked || !teams) return 0;
+  const hit = crashSet !== null ? Math.min(crashSet, drum.duration) : drumHit !== null ? drumHit : drum.duration;
+  const len = revealLength(teams), dur = hit * 1000;   // line up the crash (typed in, or found), or else the end
+  if (drumBuf) {   // the usual way (on GitHub Pages or the WordPress site): sample-accurate, with a smooth fade
+    try {
+      dctx = dctx || new (window.AudioContext || window.webkitAudioContext)();
+      dctx.resume();
+      const src = dctx.createBufferSource(), g = dctx.createGain(), now = dctx.currentTime + 0.05;
+      src.buffer = drumBuf; src.connect(g); g.connect(dctx.destination);
+      if (dur > len) {   // start part-way into the roll, fading up
+        g.gain.setValueAtTime(0, now); g.gain.linearRampToValueAtTime(1, now + DRUM_FADE / 1000);
+        src.start(now, (dur - len) / 1000);
+      } else src.start(now + (len - dur) / 1000, 0);
+      drumNode = src;
+      return 0;
+    } catch {}
+  }
+  // pages opened straight from disk: the audio element instead
+  if (dur > len) {
+    // jump into the roll so the crash comes after exactly the reveal's length, and fade up from there
+    try { drum.currentTime = (dur - len) / 1000; } catch {}
+    drumFadeIn();
+    drum.play().catch(() => {});
+    return 0;
+  }
+  try { drum.currentTime = 0; } catch {}
+  drum.volume = 1;
+  drumTimer = setTimeout(() => drum.play().catch(() => {}), len - dur);
+  return 0;
+}
+
 function publish(style, zero) {
   const entries = state.teams.map(t => {
     const b = zero ? { h: 0, p: 0, b: 0, total: 0 } : breakdown(t);
@@ -372,7 +521,8 @@ function publish(style, zero) {
     entries.forEach(e => { if (state.lastRanks[e.id]) moves[e.id] = state.lastRanks[e.id] - rk[e.id]; });
   }
   if (style !== 'live' && !zero) { state.lastRanks = rk; save(); }
-  send({ type: 'scores', seq: ++seq, style, title: state.title, available: entries.some(e => e.pa > 0) ? 1 : 0, heightCap: hcap(), barColour: barColour(), wallpaper: wallOn(), wallDim: wallDim(), entries, moves });
+  const revealDelay = style === 'dramatic' && !zero ? drumStart(entries.length) : (style !== 'live' && drumStop(), 0);
+  send({ type: 'scores', seq: ++seq, style, revealDelay, title: state.title, available: entries.some(e => e.pa > 0) ? 1 : 0, heightCap: hcap(), barColour: barColour(), wallpaper: wallOn(), wallDim: wallDim(), entries, moves });
 }
 
 function liveMaybe() {
@@ -420,17 +570,23 @@ grid.addEventListener('input', e => {
       el.value = clean;
       el.classList.add('bad'); clearTimeout(el._bad); el._bad = setTimeout(() => el.classList.remove('bad'), 600);
     }
+    const cap = el.dataset.k === 's' ? capOf(+el.dataset.r) : null;
+    if (cap !== null && el.value !== '' && +el.value > cap) {   // no more than the round's points available
+      el.value = String(cap);
+      el.classList.add('bad'); clearTimeout(el._bad); el._bad = setTimeout(() => el.classList.remove('bad'), 600);
+      capTip(el, cap);
+    }
   }
   const v = el.value === '' ? null : Math.round(Number(el.value));
   if (el.dataset.k === 'av') {
     state.rounds[+el.dataset.r].avail = v;
-    updateTotals(); save(); liveMaybe();
+    updateTotals(); save(); liveMaybe(); markOver();
     return;
   }
   if (el.classList.contains('score')) {
     const k = el.dataset.k, ri = +el.dataset.r;
     if (k === 'h') t.handicap = v;
-    else if (k === 's') t.scores[ri] = v;
+    else if (k === 's') { t.scores[ri] = v; el.classList.remove('over'); el.title = ''; }
     else if (k === 'b') t.bonus[ri] = v;
     updateTotals(); save(); liveMaybe();
   } else if (el.classList.contains('tname')) {
@@ -459,6 +615,19 @@ grid.addEventListener('change', async e => {
     state.rounds[ri].bonus = el.checked;
     save(); render(); liveMaybe();
   }
+});
+/* Tab in the scores moves down the round's column (Shift+Tab up), then on to the top of the next round
+   (or the bottom of the previous one), so a round's scores can be typed straight down the list of teams */
+grid.addEventListener('keydown', e => {
+  const el = e.target;
+  if (e.key !== 'Tab' || e.ctrlKey || e.altKey || !el.classList.contains('score') || el.dataset.k !== 's') return;
+  const n = state.teams.length, up = e.shiftKey;
+  let ti = +el.dataset.t + (up ? -1 : 1), ri = +el.dataset.r;
+  if (ti >= n) { ti = 0; ri++; } else if (ti < 0) { ti = n - 1; ri--; }
+  const next = grid.querySelector(`.score.s[data-t="${ti}"][data-r="${ri}"]`);
+  if (!next) return;   // past the first or last score: Tab carries on as normal
+  e.preventDefault();
+  next.focus(); next.select();
 });
 grid.addEventListener('keydown', e => {
   const el = e.target;
